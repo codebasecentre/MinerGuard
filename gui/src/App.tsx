@@ -23,6 +23,14 @@ export default function App() {
   const [licenseKey, setLicenseKey] = useState("");
   const [activeTab, setActiveTab] = useState<"findings" | "persistence" | "vault" | "pro">("findings");
 
+  const formatInvokeError = (err: unknown): string => {
+    const msg = String(err);
+    if (msg.includes("reading 'invoke'") || msg.includes("__TAURI_INTERNALS__")) {
+      return "Tauri desktop IPC is not available in a standard browser tab. Please open the native MinerGuard Pro desktop window (launched via 'npm run tauri dev').";
+    }
+    return msg;
+  };
+
   const runScan = async () => {
     setScanning(true);
     setErrorMsg(null);
@@ -34,7 +42,7 @@ export default function App() {
       setReport(res);
       setStatusMsg(`Scan ${res.scan_id} completed in ${res.duration_ms}ms`);
     } catch (err) {
-      setErrorMsg(String(err));
+      setErrorMsg(formatInvokeError(err));
     } finally {
       setScanning(false);
     }
@@ -45,7 +53,7 @@ export default function App() {
       const items = await invoke<QuarantineRecord[]>("get_quarantine_vault");
       setVault(items);
     } catch (err) {
-      setErrorMsg(String(err));
+      setErrorMsg(formatInvokeError(err));
     }
   };
 

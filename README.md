@@ -108,18 +108,29 @@ go build -tags dpi -o build/minerguard-dpi ./cmd/minerguard
 ### 2. Tauri v2 Pro Desktop GUI (`gui/`)
 
 First copy the compiled Go sidecar binary into `gui/src-tauri/binaries/` using Tauri's target-triple naming:
-- Windows: `minerguard-x86_64-pc-windows-msvc.exe` (or `minerguard-x86_64-pc-windows-gnu.exe`)
+- Windows (MSVC): `minerguard-x86_64-pc-windows-msvc.exe`
+- Windows (MinGW-w64 / GNU): `minerguard-x86_64-pc-windows-gnu.exe`
 - Linux x86_64: `minerguard-x86_64-unknown-linux-gnu`
+- Linux arm64: `minerguard-aarch64-unknown-linux-gnu`
 - macOS Apple Silicon: `minerguard-aarch64-apple-darwin`
 
-Then build the frontend and Tauri application:
+Then install frontend dependencies and build or run the Tauri desktop app:
 
 ```bash
 cd gui
 npm install
-npm run build
+
+# Run in desktop dev mode (hot-reloading Vite + Tauri window)
+npm run tauri dev
+
+# Build standalone executable with embedded frontend (no dev server needed)
+npm run tauri build -- --no-bundle
+
+# Or build full OS installer bundles (.msi/.nsis/.deb/.AppImage/.dmg)
 npm run tauri build
 ```
+
+> **Note (Windows MinGW-w64):** If using the `stable-x86_64-pc-windows-gnu` Rust toolchain instead of Visual Studio MSVC Build Tools, set `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu` before running `npm run tauri dev` / `npm run tauri build`. Always use `npm run tauri build` (not bare `cargo build --release`) so Tauri embeds `gui/dist/`.
 
 ---
 
@@ -196,6 +207,7 @@ go test -v -tags dpi ./internal/network/...
 cd gui && npm test
 
 # 4. Run Tauri Rust sidecar security boundary tests
+# (Requires the compiled Go sidecar binary placed in gui/src-tauri/binaries/ first)
 cd gui/src-tauri && cargo test --lib
 ```
 
