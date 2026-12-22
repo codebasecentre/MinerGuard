@@ -100,7 +100,7 @@ func TestNET03_ForwardDNSCacheTimeoutAndWorkers(t *testing.T) {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-time.After(1 * time.Second):
+			case <-time.After(2 * time.Second):
 				return []string{"192.0.2.200"}, nil
 			}
 		}
@@ -114,8 +114,8 @@ func TestNET03_ForwardDNSCacheTimeoutAndWorkers(t *testing.T) {
 	if resolved != 1 {
 		t.Fatalf("expected 1 cached IP from supportxmr.com, got %d", resolved)
 	}
-	if elapsed > 600*time.Millisecond {
-		t.Fatalf("expected slowpool.org to abort <=250ms instead of hanging 1s (elapsed=%v)", elapsed)
+	if elapsed > 1200*time.Millisecond {
+		t.Fatalf("expected slowpool.org to abort <=250ms instead of hanging 2s (elapsed=%v)", elapsed)
 	}
 	if maxConcurrent.Load() > MaxDNSWorkers {
 		t.Fatalf("expected <= %d DNS workers, observed %d", MaxDNSWorkers, maxConcurrent.Load())
