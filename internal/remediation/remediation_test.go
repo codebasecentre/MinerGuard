@@ -96,21 +96,7 @@ func TestREM03_SymlinkAttackPrevention(t *testing.T) {
 			t.Fatalf("REM-03 failed: quarantine MUST reject symlink target")
 		}
 	} else {
-		// On non-elevated Windows without Developer Mode, verify reparse-point / symlink rejection directly.
-		if err := os.WriteFile(linkPath, []byte("dummy"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if runtime.GOOS == "windows" {
-			q.copySafeFn = func(src, vault string) (string, string, error) {
-				return copySafeToVaultWithAttrs(src, vault, func(string) (uint32, error) {
-					return 0x400, nil // windows.FILE_ATTRIBUTE_REPARSE_POINT
-				})
-			}
-			_, err = q.QuarantineProcess(55555, linkPath, "miner-link", []string{"reparse test"}, 90)
-			if err == nil || !strings.Contains(err.Error(), "symlink/reparse point") {
-				t.Fatalf("REM-03 failed: expected reparse point rejection, got %v", err)
-			}
-		}
+		verifySymlinkFallback(t, q, linkPath, symErr)
 	}
 
 	got, readErr := os.ReadFile(sensitive)
