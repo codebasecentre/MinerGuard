@@ -95,7 +95,18 @@ func (g gopsutilHandle) Cwd() (string, error)         { return g.p.Cwd() }
 func (g gopsutilHandle) Username() (string, error)    { return g.p.Username() }
 func (g gopsutilHandle) Cmdline() (string, error)     { return g.p.Cmdline() }
 func (g gopsutilHandle) CreateTime() (int64, error)   { return g.p.CreateTime() }
-func (g gopsutilHandle) CPUPercent() (float64, error) { return g.p.CPUPercent() }
+func (g gopsutilHandle) CPUPercent() (float64, error) {
+	pct, err := g.p.CPUPercent()
+	if err != nil {
+		return 0, err
+	}
+	if runtime.GOOS != "windows" {
+		if n := float64(runtime.NumCPU()); n > 1 {
+			pct = pct / n
+		}
+	}
+	return pct, nil
+}
 
 type gopsutilProvider struct{}
 
@@ -158,11 +169,6 @@ func (s *Scanner) ScanProcesses(activeNetPIDs map[int32]bool) (*ScanResult, erro
 		Warnings:  []string{},
 	}
 
-	numCPU := float64(runtime.NumCPU())
-	if numCPU < 1 {
-		numCPU = 1
-	}
-
 	jobs := make(chan ProcessHandle, len(procs))
 	for _, p := range procs {
 		jobs <- p
@@ -188,7 +194,7 @@ func (s *Scanner) ScanProcesses(activeNetPIDs map[int32]bool) (*ScanResult, erro
 		go func() {
 			defer wg.Done()
 			for p := range jobs {
-				snap, denied, ok := s.inspectProcess(p, numCPU, activeNetPIDs)
+				snap, denied, ok := s.inspectProcess(p, activeNetPIDs)
 				mu.Lock()
 				if denied {
 					accessDeniedCount++
@@ -209,7 +215,7 @@ func (s *Scanner) ScanProcesses(activeNetPIDs map[int32]bool) (*ScanResult, erro
 	return result, nil
 }
 
-func (s *Scanner) inspectProcess(p ProcessHandle, numCPU float64, activeNetPIDs map[int32]bool) (types.ProcessSnapshot, bool, bool) {
+func (s *Scanner) inspectProcess(p ProcessHandle, activeNetPIDs map[int32]bool) (types.ProcessSnapshot, bool, bool) {
 	snap := types.ProcessSnapshot{
 		PID: p.PID(),
 	}
@@ -246,9 +252,6 @@ func (s *Scanner) inspectProcess(p ProcessHandle, numCPU float64, activeNetPIDs 
 		snap.CreateTime = ct
 	}
 	if cpuPct, err := p.CPUPercent(); err == nil {
-		if runtime.GOOS != "windows" && numCPU > 1 {
-			cpuPct = cpuPct / numCPU
-		}
 		snap.CPUPercent = cpuPct
 	}
 
