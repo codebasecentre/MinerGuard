@@ -1,0 +1,33 @@
+# Go build outputs & coverage
+/build/
+*.exe
+*.dll
+*.so
+*.dylib
+coverage
+coverage.*
+*.out
+
+# Sidecar binaries (generated from cmd/minerguard)
+gui/src-tauri/binaries/*
+!gui/src-tauri/binaries/.gitkeep
+
+# Tauri / Rust / Node artifacts
+gui/node_modules/
+gui/dist/
+gui/src-tauri/target/
+
+# Runtime state, quarantine & secrets
+quarantine/
+quarantine_index.json
+license.token
+allowlist.json
+*.bin
+.env
+.env.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
