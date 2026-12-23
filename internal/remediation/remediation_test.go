@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,6 +15,14 @@ import (
 	"minerguard/internal/scoring"
 	"minerguard/internal/types"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("MINERGUARD_MOCK_MINER") == "1" {
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 // REM-01 & REM-02: Kill-safety denylist (AC-03) and masquerading binary non-protection.
 func TestREM01_REM02_KillSafetyDenylistAndMasquerade(t *testing.T) {
@@ -116,34 +123,32 @@ func TestREM04_CrossFilesystemSafeQuarantine(t *testing.T) {
 	}
 	mockExe := filepath.Join(srcDir, exeName)
 
-	helperSrc := filepath.Join(srcDir, "main.go")
-	if err := os.WriteFile(helperSrc, []byte(`package main
-import "time"
-func main() { time.Sleep(30 * time.Second) }
-`), 0600); err != nil {
+	selfExe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	buildCmd := exec.Command("go", "build", "-o", mockExe, helperSrc)
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("build mock miner failed: %v\n%s", err, string(out))
-	}
-
-	rawBytes, err := os.ReadFile(mockExe)
+	rawBytes, err := os.ReadFile(selfExe)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mockExe, rawBytes, 0700); err != nil {
 		t.Fatal(err)
 	}
 	expectedSum := sha256.Sum256(rawBytes)
 	expectedHex := hex.EncodeToString(expectedSum[:])
 
-	cmd := exec.Command(mockExe)
-	if err := cmd.Start(); err != nil {
+	proc, err := os.StartProcess(mockExe, []string{mockExe}, &os.ProcAttr{
+		Dir:   srcDir,
+		Env:   append(os.Environ(), "MINERGUARD_MOCK_MINER=1"),
+		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
+	})
+	if err != nil {
 		t.Fatalf("start mock miner: %v", err)
 	}
-	pid := int32(cmd.Process.Pid)
+	pid := int32(proc.Pid)
 	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		_ = proc.Kill()
+		_, _ = proc.Wait()
 	}()
 	time.Sleep(150 * time.Millisecond)
 
@@ -156,7 +161,7 @@ func main() { time.Sleep(30 * time.Second) }
 	if err != nil {
 		t.Fatalf("REM-04 QuarantineProcess failed: %v", err)
 	}
-	_ = cmd.Wait()
+	_, _ = proc.Wait()
 
 	if rec.SHA256 != expectedHex {
 		t.Fatalf("expected SHA256 %s, got %s", expectedHex, rec.SHA256)

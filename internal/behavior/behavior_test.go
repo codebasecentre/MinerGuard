@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"math"
-	"os/exec"
 	"strconv"
 	"testing"
 	"time"
 )
+
+var errToolNotFound = errors.New("executable file not found")
 
 // BEH-01: Normalized sliding-window CPU (8-core host, 640% raw -> 80% normalized over 30s @ 2s).
 func TestBEH01_NormalizedSlidingWindowCPU(t *testing.T) {
@@ -46,7 +47,7 @@ func TestBEH02_GPUCLIParsingAndFallback(t *testing.T) {
 			if bin == "nvidia-smi" {
 				return "/usr/bin/nvidia-smi", nil
 			}
-			return "", exec.ErrNotFound
+			return "", errToolNotFound
 		},
 		func(_ context.Context, _ string, _ ...string) ([]byte, error) {
 			return []byte("88\n12\n"), nil
@@ -61,7 +62,7 @@ func TestBEH02_GPUCLIParsingAndFallback(t *testing.T) {
 			if bin == "rocm-smi" {
 				return "/usr/bin/rocm-smi", nil
 			}
-			return "", exec.ErrNotFound
+			return "", errToolNotFound
 		},
 		func(_ context.Context, _ string, _ ...string) ([]byte, error) {
 			return []byte("device,GPU use (%)\ncard0,91%\n"), nil
@@ -72,7 +73,7 @@ func TestBEH02_GPUCLIParsingAndFallback(t *testing.T) {
 	}
 
 	absentVal := sampleGPUWith(context.Background(),
-		func(string) (string, error) { return "", exec.ErrNotFound },
+		func(string) (string, error) { return "", errToolNotFound },
 		nil,
 	)
 	if absentVal != 0 {
@@ -98,7 +99,7 @@ func TestBEH03_MacOSIORegIdleParser(t *testing.T) {
 // BEH-04: Linux headless idle fallback returns ErrIdleUnsupported.
 func TestBEH04_LinuxHeadlessIdleFallback(t *testing.T) {
 	sec, ok, err := QueryLinuxIdleWith(
-		func(string) (string, error) { return "", exec.ErrNotFound },
+		func(string) (string, error) { return "", errToolNotFound },
 		nil,
 	)
 	if ok || sec != 0 || !errors.Is(err, ErrIdleUnsupported) {
@@ -111,7 +112,7 @@ func TestBEH04_LinuxHeadlessIdleFallback(t *testing.T) {
 			if name == "xprintidle" {
 				return "/usr/bin/xprintidle", nil
 			}
-			return "", exec.ErrNotFound
+			return "", errToolNotFound
 		},
 		func(string, ...string) ([]byte, error) { return []byte("45000\n"), nil },
 	)
@@ -125,7 +126,7 @@ func TestBEH04_LinuxHeadlessIdleFallback(t *testing.T) {
 			if name == "busctl" {
 				return "/usr/bin/busctl", nil
 			}
-			return "", exec.ErrNotFound
+			return "", errToolNotFound
 		},
 		func(string, ...string) ([]byte, error) {
 			return []byte("t " + strconv.FormatUint(usecAgo, 10) + "\n"), nil
