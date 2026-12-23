@@ -3,7 +3,6 @@ package behavior
 import (
 	"context"
 	"errors"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -253,9 +252,7 @@ func EvaluateWindow(pts []SamplePoint) types.BehavioralSignals {
 }
 
 func sampleGPUUtilization(ctx context.Context) float64 {
-	return sampleGPUWith(ctx, exec.LookPath, func(c context.Context, name string, args ...string) ([]byte, error) {
-		return exec.CommandContext(c, name, args...).Output()
-	})
+	return sampleNativeGPU(ctx)
 }
 
 func sampleGPUWith(ctx context.Context, lookPath func(string) (string, error), runCmd func(context.Context, string, ...string) ([]byte, error)) float64 {

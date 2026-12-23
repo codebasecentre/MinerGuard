@@ -2,13 +2,39 @@
 
 package behavior
 
-import "os/exec"
+import (
+	"sync"
 
-// GetUserIdleSeconds parses HIDIdleTime (nanoseconds) from `ioreg -c IOHIDSystem` (pure Go, zero CGO).
+	"github.com/ebitengine/purego"
+)
+
+var (
+	cgIdleOnce      sync.Once
+	cgIdleLoadErr   error
+	cgIdleSecondsFn func(sourceStateID int32, eventType uint32) float64
+)
+
+func initDarwinIdle() error {
+	cgIdleOnce.Do(func() {
+		cg, err := purego.Dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", purego.RTLD_LAZY)
+		if err != nil {
+			cgIdleLoadErr = err
+			return
+		}
+		purego.RegisterLibFunc(&cgIdleSecondsFn, cg, "CGEventSourceSecondsSinceLastEventType")
+	})
+	return cgIdleLoadErr
+}
+
+// GetUserIdleSeconds queries CoreGraphics CGEventSourceSecondsSinceLastEventType via purego (zero CGO, zero os/exec).
 func GetUserIdleSeconds() (float64, bool, error) {
-	out, err := exec.Command("ioreg", "-c", "IOHIDSystem").Output()
-	if err != nil {
+	if err := initDarwinIdle(); err != nil {
 		return 0, false, ErrIdleUnsupported
 	}
-	return ParseIORegIdleOutput(string(out))
+	// kCGEventSourceStateCombinedSessionState = 0, kCGAnyInputEventType = 0xFFFFFFFF
+	sec := cgIdleSecondsFn(0, 0xFFFFFFFF)
+	if sec < 0 {
+		return 0, false, ErrIdleUnsupported
+	}
+	return sec, true, nil
 }
