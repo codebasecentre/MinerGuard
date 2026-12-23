@@ -144,4 +144,13 @@ func TestPersistence_LiveAuditAndEdgeCases(t *testing.T) {
 	if f, w := ParseWMIConsumersJSON("", true); len(f) != 0 || len(w) != 0 {
 		t.Fatalf("expected empty WMI result for empty JSON")
 	}
+	if drv, ok := MatchCandidateDriverService("RandomSvcName", `\SystemRoot\System32\drivers\WinRing0x64.sys`); !ok || drv != "WinRing0x64.sys" {
+		t.Fatalf("expected MatchCandidateDriverService match for renamed service, got ok=%v drv=%s", ok, drv)
+	}
+	if drv, ok := MatchCandidateDriverService("WinRing0_1_2_0", ""); !ok || drv != "WinRing0.sys" {
+		t.Fatalf("expected MatchCandidateDriverService stem match, got ok=%v drv=%s", ok, drv)
+	}
+	if _, ok := MatchCandidateDriverService("Tcpip", `\SystemRoot\System32\drivers\tcpip.sys`); ok {
+		t.Fatalf("expected benign driver not to match")
+	}
 }

@@ -328,6 +328,13 @@ func TestREM05_REM06_REM07_AllowlistChecks(t *testing.T) {
 	if err := qErr.appendIndexAtomic(&QuarantineRecord{SHA256: "bbb", PID: 2}); err != nil {
 		t.Fatalf("appendIndexAtomic 2nd failed: %v", err)
 	}
+	badVaultQ := &Quarantiner{VaultDir: binPath} // binPath is a regular file, not a dir
+	if err := badVaultQ.appendIndexAtomic(&QuarantineRecord{SHA256: "ccc", PID: 3}); err == nil {
+		t.Fatalf("expected appendIndexAtomic error when VaultDir is a file")
+	}
+	if _, err := badVaultQ.QuarantineProcess(55557, binPath, "tool.bin", nil, 80); err == nil {
+		t.Fatalf("expected MkdirAll error when VaultDir is a file")
+	}
 
 	// Verify CheckKillSafety fails closed on critical Windows binary names with empty exePath,
 	// and LoadAllowlist picks up allowlist.json from Cwd.

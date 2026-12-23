@@ -109,4 +109,10 @@ func TestALT01_WebhookFormattingAndRetryPolicy(t *testing.T) {
 	if err := dExhaust.NotifyHighFindings(cancelCtx, report); err == nil {
 		t.Fatalf("expected error on canceled context")
 	}
+
+	// 5. Exercise native desktop notification code path safely.
+	dDesktop := NewDispatcher("", FormatCustom, true)
+	if err := dDesktop.NotifyHighFindings(context.Background(), report); err != nil {
+		t.Logf("native notification non-fatal error in CI/headless session: %v", err)
+	}
 }

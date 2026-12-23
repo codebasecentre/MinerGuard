@@ -71,6 +71,26 @@ func ParseScheduledTasksCSV(csvData string) []types.PersistenceFinding {
 	return out
 }
 
+// MatchCandidateDriverService checks whether a Windows service name or ImagePath references a known BYOVD driver.
+func MatchCandidateDriverService(svcName, imgPath string) (string, bool) {
+	lowerSvc := strings.ToLower(svcName)
+	for drvKey, canonical := range vulnerableBYOVDDriverNames {
+		stem := strings.TrimSuffix(drvKey, ".sys")
+		if strings.Contains(lowerSvc, stem) {
+			return canonical, true
+		}
+	}
+	lowerImg := strings.ToLower(imgPath)
+	if lowerImg != "" {
+		for drvKey, canonical := range vulnerableBYOVDDriverNames {
+			if strings.Contains(lowerImg, drvKey) {
+				return canonical, true
+			}
+		}
+	}
+	return "", false
+}
+
 // AuditLoadedDriverNames detects vulnerable BYOVD drivers from a list of loaded driver filenames (PER-03).
 func AuditLoadedDriverNames(names []string) ([]string, []types.PersistenceFinding) {
 	var loaded []string

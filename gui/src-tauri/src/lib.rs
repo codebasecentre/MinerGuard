@@ -1,9 +1,9 @@
 use serde_json::Value;
 use std::path::PathBuf;
-use std::process::Command;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
+use tauri_plugin_shell::ShellExt;
 
 const FORBIDDEN_CHARS: &[char] = &[';', '|', '&', '$', '`', '\n', '\r', '>', '<'];
 
@@ -74,64 +74,17 @@ pub fn validate_token_input(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn resolve_sidecar_path() -> Result<PathBuf, String> {
-    let exe_name = if cfg!(windows) {
-        "minerguard.exe"
-    } else {
-        "minerguard"
-    };
-
-    if let Ok(cur_exe) = std::env::current_exe() {
-        if let Some(dir) = cur_exe.parent() {
-            let sibling = dir.join(exe_name);
-            if sibling.exists() {
-                return Ok(sibling);
-            }
-            let triple_name = if cfg!(target_os = "windows") {
-                "minerguard-x86_64-pc-windows-msvc.exe"
-            } else if cfg!(target_os = "macos") {
-                "minerguard-aarch64-apple-darwin"
-            } else if cfg!(target_arch = "aarch64") {
-                "minerguard-aarch64-unknown-linux-gnu"
-            } else {
-                "minerguard-x86_64-unknown-linux-gnu"
-            };
-            let in_bin = dir.join("binaries").join(triple_name);
-            if in_bin.exists() {
-                return Ok(in_bin);
-            }
-        }
-    }
-
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let local_bin = manifest_dir.join("binaries").join(if cfg!(windows) {
-        "minerguard-x86_64-pc-windows-msvc.exe"
-    } else {
-        "minerguard"
-    });
-    if local_bin.exists() {
-        return Ok(local_bin);
-    }
-
-    let dev_build = manifest_dir.join("..").join("..").join("build").join(if cfg!(windows) {
-        "minerguard-windows-amd64.exe"
-    } else {
-        "minerguard-linux-amd64"
-    });
-    if dev_build.exists() {
-        return Ok(dev_build);
-    }
-
-    Err("MinerGuard sidecar binary not found".to_string())
-}
-
-/// Invokes the Go sidecar using an explicit argument array (never shell interpolation).
-fn invoke_sidecar_json(args: &[String]) -> Result<Value, String> {
-    let bin = resolve_sidecar_path()?;
-    let output = Command::new(&bin)
+/// Invokes the bundled Go sidecar through Tauri's capability-gated shell plugin (explicit arg array, zero shell interpolation).
+async fn invoke_sidecar_json(app: &tauri::AppHandle, args: Vec<String>) -> Result<Value, String> {
+    let sidecar = app
+        .shell()
+        .sidecar("minerguard")
+        .map_err(|e| format!("Failed locating MinerGuard sidecar: {e}"))?;
+    let output = sidecar
         .args(args)
         .output()
-        .map_err(|e| format!("Failed launching sidecar {}: {e}", bin.display()))?;
+        .await
+        .map_err(|e| format!("Failed launching sidecar: {e}"))?;
 
     let code = output.status.code().unwrap_or(3);
     if code == 3 {
@@ -145,7 +98,7 @@ fn invoke_sidecar_json(args: &[String]) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn run_scan(offline: bool, allowlist_path: Option<String>) -> Result<Value, String> {
+async fn run_scan(app: tauri::AppHandle, offline: bool, allowlist_path: Option<String>) -> Result<Value, String> {
     let mut args = vec![
         "--scan".to_string(),
         "--json".to_string(),
@@ -159,13 +112,13 @@ fn run_scan(offline: bool, allowlist_path: Option<String>) -> Result<Value, Stri
         args.push("--allowlist".to_string());
         args.push(validate_safe_path(&p)?);
     }
-    invoke_sidecar_json(&args)
+    invoke_sidecar_json(&app, args).await
 }
 
 #[tauri::command]
-fn quarantine_process(pid: i32, exe_path: String, offline: bool) -> Result<Value, String> {
+async fn quarantine_process(app: tauri::AppHandle, pid: i32, exe_path: String, offline: bool) -> Result<Value, String> {
     let args = build_quarantine_args(pid, &exe_path, offline)?;
-    invoke_sidecar_json(&args)
+    invoke_sidecar_json(&app, args).await
 }
 
 #[tauri::command]
@@ -187,7 +140,7 @@ fn get_quarantine_vault() -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn verify_license(license_key: String, product_id: Option<String>, offline: bool) -> Result<Value, String> {
+async fn verify_license(app: tauri::AppHandle, license_key: String, product_id: Option<String>, offline: bool) -> Result<Value, String> {
     let key = validate_token_input(&license_key)?;
     let mut args = vec![
         "--verify-license".to_string(),
@@ -201,11 +154,11 @@ fn verify_license(license_key: String, product_id: Option<String>, offline: bool
     if offline {
         args.push("--offline".to_string());
     }
-    invoke_sidecar_json(&args)
+    invoke_sidecar_json(&app, args).await
 }
 
 #[tauri::command]
-fn update_blocklist(base_url: String) -> Result<Value, String> {
+async fn update_blocklist(app: tauri::AppHandle, base_url: String) -> Result<Value, String> {
     let url = validate_token_input(&base_url)?;
     if !url.starts_with("https://") {
         return Err("Blocklist update URL must use HTTPS".to_string());
@@ -215,7 +168,7 @@ fn update_blocklist(base_url: String) -> Result<Value, String> {
         url,
         "--json".to_string(),
     ];
-    invoke_sidecar_json(&args)
+    invoke_sidecar_json(&app, args).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

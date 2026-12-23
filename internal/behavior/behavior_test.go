@@ -167,6 +167,11 @@ func TestBehavior_LiveSmokeAndWindowTrimming(t *testing.T) {
 	if len(mon.history[10]) != 0 || len(mon.history[20]) != 1 {
 		t.Fatalf("expected exited PID 10 evicted and PID 20 retained")
 	}
+
+	// Verify purego GetUserIdleSeconds executes without error or returns ErrIdleUnsupported.
+	if sec, ok, err := GetUserIdleSeconds(); err != nil && !errors.Is(err, ErrIdleUnsupported) {
+		t.Fatalf("GetUserIdleSeconds unexpected error: sec=%.2f ok=%v err=%v", sec, ok, err)
+	}
 }
 
 // BEH-05 & BEH-06: Idle-evasion positive trigger and negative control.

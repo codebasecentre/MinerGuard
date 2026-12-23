@@ -4,25 +4,21 @@ package persistence
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
-	"unsafe"
 
+	"github.com/yusufpapurcu/wmi"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
 	"minerguard/internal/types"
-)
-
-var (
-	psapiDLL                 = windows.NewLazySystemDLL("psapi.dll")
-	procEnumDeviceDrivers    = psapiDLL.NewProc("EnumDeviceDrivers")
-	procGetDeviceDriverBaseW = psapiDLL.NewProc("GetDeviceDriverBaseNameW")
 )
 
 // IsElevated checks if the current Windows process token has elevated privileges.
@@ -32,14 +28,7 @@ func IsElevated() bool {
 		return false
 	}
 	defer token.Close()
-
-	var elevation uint32
-	var outLen uint32
-	err := windows.GetTokenInformation(token, windows.TokenElevation, (*byte)(unsafe.Pointer(&elevation)), uint32(unsafe.Sizeof(elevation)), &outLen)
-	if err != nil {
-		return false
-	}
-	return elevation != 0
+	return token.IsElevated()
 }
 
 // Audit runs Windows persistence checks: Run/RunOnce, Scheduled Tasks, WMI Event Subscriptions, and BYOVD drivers (FR-04.1).
@@ -147,6 +136,11 @@ func auditScheduledTaskXMLs(ctx context.Context, res *AuditResult) {
 	}
 }
 
+type commandLineEventConsumer struct {
+	Name                string
+	CommandLineTemplate string
+}
+
 func auditWMISubscriptions(ctx context.Context, res *AuditResult) {
 	if !IsElevated() {
 		_, warns := ParseWMIConsumersJSON("", false)
@@ -154,70 +148,98 @@ func auditWMISubscriptions(ctx context.Context, res *AuditResult) {
 		return
 	}
 
-	qCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	defer cancel()
-
-	psScript := `Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer -ErrorAction SilentlyContinue | Select-Object Name, CommandLineTemplate | ConvertTo-Json -Compress`
-	cmd := exec.CommandContext(qCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psScript)
-	out, err := cmd.Output()
-	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
-		return
+	type wmiResult struct {
+		consumers []commandLineEventConsumer
+		err       error
 	}
+	ch := make(chan wmiResult, 1)
+	go func() {
+		var list []commandLineEventConsumer
+		err := wmi.QueryNamespace("SELECT Name, CommandLineTemplate FROM CommandLineEventConsumer", &list, `root\subscription`)
+		ch <- wmiResult{consumers: list, err: err}
+	}()
 
-	findings, warns := ParseWMIConsumersJSON(string(out), true)
-	res.Findings = append(res.Findings, findings...)
-	res.Warnings = append(res.Warnings, warns...)
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(1500 * time.Millisecond):
+		res.Warnings = append(res.Warnings, "WMI Event Subscription query timed out.")
+		return
+	case out := <-ch:
+		if out.err != nil || len(out.consumers) == 0 {
+			return
+		}
+		raw, err := json.Marshal(out.consumers)
+		if err != nil {
+			return
+		}
+		findings, warns := ParseWMIConsumersJSON(string(raw), true)
+		res.Findings = append(res.Findings, findings...)
+		res.Warnings = append(res.Warnings, warns...)
+	}
 }
 
 func auditLoadedDrivers(res *AuditResult) {
-	if err := psapiDLL.Load(); err != nil {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("Driver enumeration unavailable: %v", err))
+	servicesKey, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services`, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("Driver registry enumeration limited: %v", err))
+		return
+	}
+	defer servicesKey.Close()
+
+	names, err := servicesKey.ReadSubKeyNames(0)
+	if err != nil {
 		return
 	}
 
-	var needed uint32
-	drivers := make([]uintptr, 1024)
-	r1, _, err := procEnumDeviceDrivers.Call(
-		uintptr(unsafe.Pointer(&drivers[0])),
-		uintptr(len(drivers)*int(unsafe.Sizeof(drivers[0]))),
-		uintptr(unsafe.Pointer(&needed)),
-	)
-	if r1 == 0 {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("Kernel driver enumeration limited: %v", err))
+	type candidateSvc struct {
+		svcName    string
+		driverFile string
+	}
+	var candidates []candidateSvc
+	for _, svcName := range names {
+		matchedFile, ok := MatchCandidateDriverService(svcName, "")
+		if !ok {
+			sub, err := registry.OpenKey(servicesKey, svcName, registry.QUERY_VALUE)
+			if err != nil {
+				continue
+			}
+			imgPath, _, err := sub.GetStringValue("ImagePath")
+			sub.Close()
+			if err == nil {
+				matchedFile, ok = MatchCandidateDriverService(svcName, imgPath)
+			}
+		}
+		if ok {
+			candidates = append(candidates, candidateSvc{svcName: svcName, driverFile: matchedFile})
+		}
+	}
+
+	if len(candidates) == 0 {
 		return
 	}
 
-	count := int(needed) / int(unsafe.Sizeof(drivers[0]))
-	if count > len(drivers) {
-		drivers = make([]uintptr, count)
-		r1, _, _ = procEnumDeviceDrivers.Call(
-			uintptr(unsafe.Pointer(&drivers[0])),
-			uintptr(needed),
-			uintptr(unsafe.Pointer(&needed)),
-		)
-		if r1 == 0 {
-			return
+	scm, err := mgr.Connect()
+	if err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("Service Control Manager unavailable for driver state check: %v", err))
+		return
+	}
+	defer scm.Disconnect()
+
+	var activeDriverNames []string
+	for _, c := range candidates {
+		s, err := scm.OpenService(c.svcName)
+		if err != nil {
+			continue
+		}
+		st, qErr := s.Query()
+		s.Close()
+		if qErr == nil && st.State == svc.Running {
+			activeDriverNames = append(activeDriverNames, c.driverFile)
 		}
 	}
 
-	var driverNames []string
-	buf := make([]uint16, 260)
-	for i := 0; i < count; i++ {
-		if drivers[i] == 0 {
-			continue
-		}
-		n, _, _ := procGetDeviceDriverBaseW.Call(
-			drivers[i],
-			uintptr(unsafe.Pointer(&buf[0])),
-			uintptr(len(buf)),
-		)
-		if n == 0 {
-			continue
-		}
-		driverNames = append(driverNames, windows.UTF16ToString(buf[:n]))
-	}
-
-	loaded, findings := AuditLoadedDriverNames(driverNames)
+	loaded, findings := AuditLoadedDriverNames(activeDriverNames)
 	res.LoadedBYOVDDrivers = append(res.LoadedBYOVDDrivers, loaded...)
 	res.Findings = append(res.Findings, findings...)
 }
